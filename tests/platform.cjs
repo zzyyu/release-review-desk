@@ -22,6 +22,9 @@ const origin='http://'+bind, password='only-local-test-platform';
   }
   await page.goto(origin+'/releases');await page.getByRole('heading',{name:'发版记录'}).waitFor();
   await page.goto(origin);await page.getByRole('button',{name:'管理员登录'}).click();
+  await page.getByLabel('密码').fill('wrong-password');
+  await page.getByRole('dialog').getByRole('button',{name:'登录'}).click();
+  await page.getByRole('dialog').getByRole('alert').waitFor();
   await page.getByLabel('密码').fill(password);await page.getByRole('dialog').getByRole('button',{name:'登录'}).click();
   await page.getByRole('button',{name:'新建版本'}).click();
   await page.getByLabel('版本号').fill('v0.2.0-rc.1');
@@ -64,6 +67,15 @@ const origin='http://'+bind, password='only-local-test-platform';
   await page.getByRole('dialog').getByRole('button',{name:'保存',exact:true}).click();
   await page.getByRole('button',{name:'中断会话与回执',exact:true}).waitFor();
   await page.locator('button[data-lane=pending]').click();
+  await page.getByRole('button',{name:'编辑 Issue #349',exact:true}).click();
+  await page.getByRole('dialog').getByText('关联 PR 与提交').click();
+  await page.getByRole('group',{name:'修复此 Issue 的 PR'}).locator('label').filter({hasText:'PR #9'}).getByRole('checkbox').check();
+  await page.getByRole('dialog').getByRole('button',{name:'保存',exact:true}).click();
+  await page.getByRole('button',{name:'运行时隔离',exact:true}).click();
+  const inspector=page.getByRole('complementary',{name:'条目详情'});
+  await inspector.getByRole('heading',{name:'处理 PR'}).waitFor();
+  assert.equal(await inspector.getByRole('link',{name:'PR #9'}).getAttribute('href'),'https://github.com/philfanzhou/OpenAgent.Chat/pull/9');
+  await page.locator('button[data-lane=pending]').click();
   await page.getByRole('button',{name:'MinIO 部署健康检查',exact:true}).click();
   await page.screenshot({path:w+'/评审平台-变更评审.png'});
   await page.getByRole('link',{name:'测试证据',exact:true}).click();
@@ -102,6 +114,9 @@ const origin='http://'+bind, password='only-local-test-platform';
     await page.setViewportSize({width,height:840});
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false,width);
   }
+    await page.getByRole('button',{name:'退出',exact:true}).click();
+  await page.getByRole('heading',{name:'管理员工作区'}).waitFor();
+  assert.equal(await page.getByRole('link',{name:'审核规则',exact:true}).count(),0);
   assert.deepEqual(errors,[]);
   console.log('PASS: new routes, authentication, filters, PR details, compare attachments, private access, blocked approvals, version routing, stale evidence, mobile navigation, 5 widths');
  }catch(e){console.error(e);process.exitCode=1;}finally{if(browser)await browser.close();srv.kill();fs.rmSync(tmp,{recursive:true,force:true})}
