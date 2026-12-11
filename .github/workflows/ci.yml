@@ -38,8 +38,8 @@ jobs:
             -e DESK_ADMIN_PASSWORD=temporary-ci-only-password \
             release-review-desk:ci
           trap 'docker logs desk-ci' ERR
-          curl -fsS --retry 10 --retry-connrefused http://127.0.0.1:18080/healthz
+          curl -fsS --retry 15 --retry-all-errors --retry-delay 1 --max-time 2 http://127.0.0.1:18080/healthz
           docker exec desk-ci stat -c %u /data/desk.sqlite | grep -x 10001
           test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:18080/api/desk)" = 401
           docker restart desk-ci
-          curl -fsS --retry 10 --retry-connrefused http://127.0.0.1:18080/healthz
+          curl -fsS --retry 15 --retry-all-errors --retry-delay 1 --max-time 2 http://127.0.0.1:18080/healthz
