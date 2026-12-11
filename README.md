@@ -1,12 +1,14 @@
 # Release Review Desk · 发版评审工作台
 
-独立的 Rust 工作台。把两个 GitHub 仓库的 PR / Issue、测试证据和人工发版批准放在同一个版本里。默认仓库是 OpenAgent（后端 `dev`）和 OpenAgent.Chat（前端 `main`），不修改现有工作台，也不向产品仓库写入。
+独立的发版工作台，前端使用 React，后端使用 Rust。把两个 GitHub 仓库的 PR / Issue、测试证据和人工发版批准放在同一个版本里。默认仓库是 OpenAgent（后端 `dev`）和 OpenAgent.Chat（前端 `main`），不修改现有工作台，也不向产品仓库写入。
 
 ## 本地运行
 
-需要 Rust stable、C 编译器（编译 SQLite）。bash / zsh：
+构建需要 Node.js 22.12+、Rust stable、C 编译器（编译 SQLite）。生产运行仍只需要 Rust 二进制：前端构建产物嵌入其中，不需要 Node 进程。bash / zsh：
 
 ```sh
+npm ci
+npm run build
 export DESK_ADMIN_PASSWORD="$(openssl rand -hex 24)"
 # 可选：配置后才会开启模型 MCP；不要把这两个值写入 Git。
 export DESK_MCP_TOKEN="$(openssl rand -hex 32)"
@@ -37,8 +39,11 @@ cargo run --locked
 ## 验证
 
 ```sh
+npm ci
+npm run build
 cargo fmt --all -- --check
 cargo test --locked
+cargo build --locked
 python3 tests/smoke.py target/debug/release-review-desk
 ```
 
@@ -46,9 +51,8 @@ python3 tests/smoke.py target/debug/release-review-desk
 
 ```sh
 cargo build --locked
-npm install --no-save --no-package-lock playwright
-npx playwright install chromium
-node tests/platform.cjs
+npx playwright install chromium --only-shell
+npm run test:browser
 ```
 
 脚本使用临时数据库和演示数据，截图写入 `test-results/platform`，不连接生产实例。已有 Chromium 可用 `DESK_CHROMIUM_BINARY` 指定。
