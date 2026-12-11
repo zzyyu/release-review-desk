@@ -42,4 +42,15 @@ cargo test --locked
 python3 tests/smoke.py target/debug/release-review-desk
 ```
 
+如需重跑浏览器验收及截图（需要 Node.js）：
+
+```sh
+cargo build --locked
+npm install --no-save --no-package-lock playwright
+npx playwright install chromium
+node tests/platform.cjs
+```
+
+脚本使用临时数据库和演示数据，截图写入 `test-results/platform`，不连接生产实例。已有 Chromium 可用 `DESK_CHROMIUM_BINARY` 指定。
+
 这个工程包含源码和测试，不包含旧工作台的私有意见、审批、截图、会话或凭据。现有工作台未迁移、未替换。SQLite 文件含私有评审结果，请使用受限的持久卷，并用 SQLite backup 命令做一致备份。

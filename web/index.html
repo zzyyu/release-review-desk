@@ -10,8 +10,8 @@
 </head>
 <body>
   <a class="skip" href="#main">跳到正文</a>
-  <header class="top">
-    <div class="top-inner">
+  <div class="platform">
+    <aside id="workspace" class="workspace" aria-label="工作区">
       <a class="brand" href="/"><span class="mark" aria-hidden="true"><svg width="36" height="36" viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg">
   <rect width="32" height="32" rx="7" fill="#1d1d1f"/>
   <circle cx="10" cy="11" r="3" stroke="#10a37f" stroke-width="2"/>
@@ -22,18 +22,24 @@
   <circle cx="22" cy="11" r="1.5" fill="#10a37f"/>
   <circle cx="16" cy="22" r="1.5" fill="#10a37f"/>
 </svg></span><span>OpenAgent <span class="brand-sub">发版工作台</span></span></a>
-      <nav id="nav" aria-label="主导航">
-        <a href="/" data-page="desk">工作台</a>
-        <a href="/releases" data-page="history">发版记录</a>
-        <a href="/rules" data-page="rules" id="rules-link" hidden>规则</a>
-      </nav>
-      <div id="auth"></div>
+      <nav id="nav" aria-label="主导航"></nav>
+      <div id="workspace-footer"></div>
+    </aside>
+    <div class="platform-main">
+      <header class="top">
+        <div class="top-inner">
+          <button type="button" id="menu" class="btn" aria-expanded="false" aria-controls="workspace">导航</button>
+          <span id="breadcrumbs" class="breadcrumbs">OpenAgent</span>
+          <div id="batch-switch"></div>
+          <div id="auth"></div>
+        </div>
+      </header>
+      <main id="main" tabindex="-1">
+        <div id="message" role="status" aria-live="polite" hidden></div>
+        <div id="view" aria-busy="true"><p class="muted">正在读取工作台…</p></div>
+      </main>
     </div>
-  </header>
-  <main id="main" tabindex="-1">
-    <div id="message" role="status" aria-live="polite" hidden></div>
-    <div id="view" aria-busy="true"><p class="muted">正在读取工作台…</p></div>
-  </main>
+  </div>
   <dialog id="dialog"></dialog>
   <noscript>请启用 JavaScript 以使用工作台。</noscript>
 </body>

@@ -8,6 +8,10 @@ let desk = null;
 let history = [];
 let pageError = "";
 let selected = null;
+let queueFilter = "all";
+let searchTerm = "";
+let activeEvidence = null;
+let activeItem = null;
 let activeLane = "pending";
 let loading = true;
 let historyError = "";
@@ -142,7 +146,7 @@ function editItem(r, item=null) {
     lane:get("lane"),summary:get("summary"),depends_on:ids(new FormData(form).getAll("deps").join(",")),resolved_by:ids(new FormData(form).getAll("resolved").join(",")),
     base_ref:get("base_ref").trim(),
     ...(get("head").trim() ? {head:get("head").trim()} : {}),...(get("base").trim()?{base:get("base").trim()}:{}),
-  },"已保存条目",()=>{activeLane=get("lane");}));
+  },"已保存条目",()=>{activeLane=get("lane");activeItem=0;if(location.pathname==="/queue")withItem(null);}));
 }
 function fileBase64(file) {
   return new Promise((resolve,reject)=>{
@@ -186,31 +190,39 @@ const refName=x=>(x.kind==="pr"?"PR":"Issue")+" #"+x.number;
 function prRefs(r,ids) {
   return ids.map(id=>r.items.find(x=>x.id===id)).filter(Boolean).map(x=>link(refName(x),x.url,"related-ref"));
 }
-function itemCard(r,item) {
+function itemCard(r,item,preview=false) {
   const ref=refName(item);
   const deps=prRefs(r,item.depends_on || []), fixes=prRefs(r,item.resolved_by || []);
-  return el("article",{class:"queue-row"},
+  return el("article",{class:"queue-row","data-selected":!preview&&item.id===activeItem?"true":null},
     el("div",{class:"row-ref"},link(ref,item.url,"ref")),
-    el("div",{class:"row-story"},el("h3",{},item.title),item.summary&&txt(item.summary,"row-note"),
+    el("div",{class:"row-story"},el("h3",{},preview?el("a",{href:where("/queue",r,item.id)},item.title):el("button",{type:"button",class:"row-open","aria-pressed":String(item.id===activeItem),onclick:()=>{activeItem=item.id;withItem(item.id);render();document.querySelector(".item-inspector h2")?.focus();}},item.title)),(preview||item.id!==activeItem)&&item.summary&&txt(item.summary,"row-note"),
       deps.length>0&&el("p",{class:"row-links"},"前置",deps),
       fixes.length>0&&el("p",{class:"row-links"},"修复",fixes),
       item.head&&el("details",{class:"row-commits"},el("summary",{},"提交"),el("code",{title:item.head},item.head.slice(0,9)),item.base&&el("code",{title:item.base},item.base.slice(0,9)),item.base_ref)),
-    btn("编辑",()=>editItem(r,item),"mini",{"aria-label":"编辑 "+ref}));
+    preview?null:btn("编辑",()=>editItem(r,item),"mini",{"aria-label":"编辑 "+ref}));
 }
-function queue(r) {
+function queue(r,preview=false) {
   const rows=(r.items || []).filter(isOpen);
+  const visibleLane=preview?"pending":activeLane;
+  const visibleRows=rows.filter(x=>x.lane===visibleLane);
   const tabs=el("nav",{class:"queue-tabs","aria-label":"归属筛选"},Object.entries(lanes).map(([k,v])=>
     el("button",{type:"button","aria-pressed":String(activeLane===k),"data-lane":k,onclick:()=>{
-      activeLane=k;render();document.querySelector('[data-lane="'+k+'"]')?.focus();
+      activeLane=k;activeItem=0;withItem(null);render();document.querySelector('[data-lane="'+k+'"]')?.focus();
     }},v,el("span",{},rows.filter(x=>x.lane===k).length))));
-  return el("section",{class:"queue","aria-labelledby":"queue-heading"},
-    el("div",{class:"section-head"},el("h2",{id:"queue-heading"},"变更清单"),btn("添加 PR 或 Issue",()=>editItem(r),"primary")),
-    tabs,
-    [["engine","后端","dev"],["chat","前端","main"]].map(([repo,label,branch])=>{
-      const part=rows.filter(x=>x.lane===activeLane && x.repo===repo);
-      return el("section",{class:"repo-group"},el("header",{class:"repo-head"},el("h3",{},label),el("code",{},branch)),
-        part.length ? part.map(x=>itemCard(r,x)) : empty(activeLane==="pending"?"没有待处理项":"没有"+lanes[activeLane]+"项"));
-    }));
+  const field=el("input",{name:"query","aria-label":"查找 PR 或 Issue",placeholder:"编号、标题或评审意见",type:"search",value:searchTerm});
+  const filter=el("select",{"aria-label":"筛选仓库",onchange:e=>{queueFilter=e.target.value;activeItem=0;withItem(null);render();document.querySelector('[aria-label="筛选仓库"]')?.focus();}},
+    [["all","全部仓库"],["engine","后端 dev"],["chat","前端 main"]].map(([k,v])=>el("option",{value:k,selected:k===queueFilter},v)));
+  const search=el("form",{class:"queue-search",onsubmit:e=>{e.preventDefault();searchTerm=field.value.trim();activeItem=0;withItem(null);render();document.querySelector('input[name="query"]')?.focus();}},field,el("button",{class:"btn",type:"submit"},"查找"),filter);
+  const out=visibleRows.filter(x=>preview||((queueFilter==="all"||queueFilter===x.repo)&&(!searchTerm||[x.title,x.summary,x.number,refName(x)].join(" ").toLowerCase().includes(searchTerm.toLowerCase().replace(/^#(?=\d)/,"")))));
+  const first=preview?out.slice(0,6):out;
+  return el("section",{class:"queue surface","aria-labelledby":"queue-heading"},
+    el("div",{class:"section-head"},el("div",{},el("h2",{id:"queue-heading"},preview?"待处理变更":"变更清单"),preview&&out.length>6&&txt("显示前 6 项","meta")),
+      preview?el("a",{class:"btn",href:where("/queue",r)},"进入评审"):btn("添加 PR 或 Issue",()=>editItem(r),"primary")),
+    preview?null:tabs,preview?null:search,
+    first.length?[["engine","后端","dev"],["chat","前端","main"]].filter(([k])=>first.some(x=>x.repo===k)).map(([repo,label,branch])=>
+      el("section",{class:"repo-group"},el("header",{class:"repo-head"},el("h3",{},label),el("code",{},branch)),
+        first.filter(x=>x.repo===repo).map(x=>itemCard(r,x,preview)))):empty(searchTerm&&!preview?"没有符合条件的条目":visibleLane==="pending"?"没有待处理项":"此分组没有条目"),
+    preview&&out.length>6?el("a",{class:"list-more",href:where("/queue",r)},"查看全部 "+out.length+" 项"):null);
 }
 function readiness(r) {
   const items=(r.items||[]).filter(isOpen);
@@ -231,7 +243,7 @@ function readiness(r) {
   if(missingDeps)stateLines.push([missingDeps+" 项缺前置 PR",true]);
   if(missingSha)stateLines.push([missingSha+" 条 PR 缺提交记录",true]);
   const blocked=stateLines.some(([,wait])=>wait);
-  return el("section",{class:"readiness","aria-label":"发版检查"},
+  return el("section",{class:"readiness surface","aria-label":"发版检查"},
     el("div",{class:"section-head"},el("h2",{},"发版检查"),badge(approved?"已批准":blocked?"未就绪":"待核对",approved?"pass":blocked?"partial":"")),
     el("ul",{class:"checks"},stateLines.map(([label,wait])=>el("li",{},el("span",{class:"check-dot", "data-wait":String(wait),"aria-hidden":"true"}),label))),
     approved ? btn("核对批准状态",()=>verifyRelease(r)) : btn("批准当前批次",()=>approve(r),blocked?"":"primary",{disabled:blocked}));
@@ -241,32 +253,119 @@ function attachment(a) {
   if(a.mime==="image/png"||a.mime==="image/jpeg")return el("a",{class:"attachment",href:url,target:"_blank",rel:"noopener"},el("img",{src:url,alt:a.name,loading:"lazy"}),a.name);
   return el("a",{class:"attachment",href:url,download:a.name},a.name);
 }
-function evidence(r) {
-  return el("section",{class:"evidence-pane"},el("div",{class:"section-head"},el("h2",{},"测试证据"),btn("上传测试记录",()=>upload(r))),
-    (r.records || []).length ? [...r.records].reverse().map(t=>el("details",{class:"evidence",open:true},
-      el("summary",{},t.label," ",badge(results[t.status] || "未测",t.status)," ",t.revision!==r.revision && badge("已过期","partial")),
-      el("div",{class:"evidence-body"},txt([t.scope==="batch"?"整批":"单项",r.items.find(x=>x.id===t.item_id)?.title,date(t.created_at)].filter(Boolean).join(" / "),"meta"),t.summary&&txt(t.summary),
-        t.attachments?.length ? el("div",{class:"attachment-grid"},t.attachments.map(attachment)) : null))) : empty("未上传测试证据"));
+function recordHeadline(r,t) {
+  return [t.scope==="batch"?"整批":"单项",r.items.find(x=>x.id===t.item_id)?.title,date(t.created_at)].filter(Boolean).join(" / ");
 }
-function buildDesk() {
+function markEvidence(t,r) {
+  return [badge(results[t.status]||"未测",t.status),t.revision!==r.revision&&badge("已过期","partial")];
+}
+function evidence(r,preview=false) {
+  const records=[...(r.records||[])].reverse();
+  if(preview) {
+    const t=records[0];
+    return el("section",{class:"evidence-pane surface"},
+      el("div",{class:"section-head"},el("h2",{},"最近的测试证据"),el("a",{href:where("/evidence",r),class:"minor-link"},"查看全部")),
+      t?el("details",{class:"evidence",open:true},
+        el("summary",{},t.label," ",markEvidence(t,r)),
+        el("div",{class:"evidence-body"},txt(recordHeadline(r,t),"meta"),txt(t.summary,"report-excerpt"),
+          t.attachments?.length>0&&txt(t.attachments.length+" 个附件","meta")))
+        :empty("还没有测试记录"));
+  }
+  const t=records.find(x=>x.id===activeEvidence)||records[0];
+  if(t) activeEvidence=t.id;
+  return el("div",{class:"evidence-layout"},el("section",{class:"surface evidence-list"},
+    el("div",{class:"section-head"},el("h2",{},"测试记录"),el("span",{class:"meta"},records.length+" 条")),
+    records.length?records.map(x=>el("button",{class:"evidence-choice",type:"button","aria-pressed":String(t?.id===x.id),onclick:()=>{
+      activeEvidence=x.id;render();document.querySelector(".report-detail h2")?.focus();
+    }},el("span",{class:"label-line"},el("strong",{},x.label),markEvidence(x,r)),el("small",{class:"meta"},recordHeadline(r,x)))):empty("上传测试记录后，可以在此核对原图和报告。")),
+    el("section",{class:"surface report-detail"},t?[
+      el("div",{class:"section-head"},el("h2",{tabindex:"-1"},t.label),el("div",{class:"label-line"},markEvidence(t,r))),
+      txt(recordHeadline(r,t)+" / 修订 "+t.revision,"meta"),
+      txt(t.summary,"report-body"), renderAttachments(t.attachments||[]),
+      ]:el("div",{class:"blank-report"},el("h2",{},"没有可查看的测试记录"))));
+}
+function renderAttachments(files) {
+  const isImage=a=>a.mime==="image/png"||a.mime==="image/jpeg";
+  const mark={before:/(?:before|修复前|改前)/i,after:/(?:after|修复后|改后)/i};
+  const groups=new Map();
+  for(const f of files.filter(isImage)){
+    const name=f.name.replace(/\.[^.]+$/,"");
+    const before=mark.before.test(name), after=mark.after.test(name);
+    if(before===after)continue;
+    const side=before?"before":"after";
+    const stem=name.replace(mark[side],"").replace(/[-_\s]+/g,"").toLowerCase();
+    if(!groups.has(stem))groups.set(stem,{before:[],after:[]});
+    groups.get(stem)[side].push(f);
+  }
+  const pairs=[...groups.values()].filter(g=>g.before.length===1&&g.after.length===1);
+  const paired=new Set(pairs.flatMap(g=>[g.before[0],g.after[0]]));
+  const other=files.filter(x=>!paired.has(x));
+  return [pairs.map(g=>el("div",{class:"comparison","aria-label":"改前改后对比"},[[g.before[0],"改前"],[g.after[0],"改后"]].map(([x,title])=>el("figure",{},el("figcaption",{},title),attachment(x))))),
+    other.length>0&&el("div",{class:"attachment-grid"},other.map(attachment))];
+}
+const idsForRoute=()=>new URLSearchParams(location.search);
+function where(path,r,item){
+  const q=new URLSearchParams();
+  if(r){q.set("version",r.id);if(item)q.set("item",item);}
+  return q.size?path+"?"+q:path;
+}
+function withItem(id){const r=getRelease();window.history.replaceState(null,"",where("/queue",r,id));}
+function getRelease(){
+  const list=desk?.releases||[];
+  const requested=idsForRoute().get("version");
+  return list.find(x=>String(x.id)===String(selected??requested??sessionStorage.getItem("desk-version")))||list.at(-1);
+}
+function releaseHeader(r,kind) {
+  const label=kind==="queue"?"变更评审":kind==="evidence"?"测试证据":r.version;
+  const extra=kind==="evidence"?btn("上传测试记录",()=>upload(r),"primary"):kind==="queue"?el("a",{class:"btn",href:where("/",r)},"返回版本总览"):btn("新建版本",createRelease,"primary");
+  return el("section",{class:"release-heading"},el("div",{},
+    el("div",{class:"version-title"},el("h1",{},label),badge(releases[r.status]||"待发版",r.status==="approved"?"pass":"")),
+    kind==="overview"&&r.summary&&txt(r.summary,"version-summary"),
+    el("p",{class:"version-meta"},kind!=="overview"&&el("span",{},r.version),el("span",{},"修订 "+r.revision),r.approved_at&&el("span",{},"批准于 "+date(r.approved_at)))),
+    extra);
+}
+function workflow(r) {
+  const picked=(r.items||[]).filter(x=>x.lane==="included"&&isOpen(x)).length;
+  const pending=(r.items||[]).filter(x=>x.lane==="pending"&&isOpen(x)).length;
+  const batch=[...(r.records||[])].reverse().find(t=>t.scope==="batch"&&t.revision===r.revision);
+  const steps=[
+    ["候选范围",pending?pending+" 项待处理":picked?picked+" 项已纳入":"尚未纳入条目",pending?"wait":picked?"done":"idle",where("/queue",r)],
+    ["批次验收",batch?results[batch.status]:"缺整批记录",batch?.status==="pass"?"done":"wait",where("/evidence",r)],
+    ["管理员审批",r.status==="approved"?"已批准":r.status==="paused"?"已暂停":"未批准",r.status==="approved"?"done":"idle","#release-gate"],
+  ];
+  return el("nav",{class:"workflow","aria-label":"发版流程"},steps.map(([title,status,tone,href],i)=>
+    el("a",{href,class:"workflow-step","data-state":tone},el("span",{class:"step-number"},String(i+1)),el("span",{},el("strong",{},title),el("small",{},status)))));
+}
+function itemInspector(r){
+  const x=(r.items||[]).find(p=>isOpen(p)&&p.id===activeItem);
+  return el("aside",{class:"item-inspector surface","aria-label":"条目详情"},x?[
+    el("div",{class:"section-head"},link(refName(x),x.url,"ref"),badge(lanes[x.lane]||"待处理",x.lane==="pending"?"partial":"")),
+    el("h2",{tabindex:"-1"},x.title),txt(x.repo==="engine"?"后端 / "+(x.base_ref||"dev"):"前端 / "+(x.base_ref||"main"),"meta"),
+    el("section",{},el("h3",{},"评审意见"),x.summary?txt(x.summary,"report-body"):empty("未写评审意见")),
+    (x.depends_on||[]).length?el("section",{},el("h3",{},"前置 PR"),el("p",{class:"row-links"},prRefs(r,x.depends_on))):null,
+    (x.resolved_by||[]).length?el("section",{},el("h3",{},"处理 PR"),el("p",{class:"row-links"},prRefs(r,x.resolved_by))):null,
+    x.head||x.base?el("details",{class:"advanced"},el("summary",{},"提交"),x.head&&txt("Head "+x.head,"meta"),x.base&&txt("Base "+x.base,"meta")):null,
+    btn("编辑当前条目",()=>editItem(r,x),"primary"),
+  ]:[el("h2",{},"条目详情"),txt("从清单选择一项，查看意见、关联 PR 和提交。","muted")]);
+}
+function buildDesk(kind="overview") {
   if (!desk) return [el("section",{class:"signin"},
     el("h1",{},"评审工作台"),el("h2",{},"管理员工作区"),
     txt(pageError || "登录后管理待发版本和验收证据。","muted"),
     el("div",{class:"bar"},btn("管理员登录",login,"primary"),el("a",{href:"/releases"},"查看发版记录")))];
-  const all=desk.releases || [];
-  const r = all.find(x=>String(x.id)===String(selected)) || all.at(-1);
-  if(r) selected=r.id;
-  const strip = el("aside",{class:"sidebar","aria-label":"版本列表"},
-    el("div",{class:"section-head"},el("h2",{},"待发版本"),btn("新建版本",createRelease,"mini")),
-    all.length ? [...all].reverse().map(x=>el("button",{class:"release-choice",type:"button","aria-pressed":String(r?.id===x.id),onclick:()=>{selected=x.id;activeLane="pending";render();document.querySelector(".release-choice[aria-pressed=true]")?.focus();}},
-    el("span",{class:"release-id"},x.version),el("span",{class:"release-mini"},x.status==="draft"?((x.items||[]).filter(y=>y.lane==="pending"&&isOpen(y)).length+" 待处理"):releases[x.status] || x.status))) : empty("暂无版本"));
-  const area=r ? el("div",{class:"stage"},
-    el("header",{class:"version-head"},el("div",{class:"version-title"},el("h1",{},r.version),badge(releases[r.status] || "待发版",r.status==="approved"?"pass":"")),
-      r.summary&&txt(r.summary,"version-summary"),
-      el("p",{class:"version-meta"},el("span",{},"修订 "+r.revision),r.approved_at&&el("span",{},"批准于 "+date(r.approved_at)))),
-    el("div",{class:"workgrid"},queue(r),el("aside",{class:"inspector","aria-label":"当前版本验收"},readiness(r),evidence(r))))
-    : el("section",{class:"empty-state"},el("h1",{},"没有待发版本"),txt("创建版本后，可添加待审的 PR 或 Issue。","muted"),btn("新建版本",createRelease,"primary"));
-  return [el("div",{class:"board"},strip,area)];
+  const r=getRelease();
+  if(!r) return [el("section",{class:"empty-state"},el("h1",{},"没有待发版本"),txt("创建版本后，可添加待审的 PR 或 Issue。","muted"),btn("新建版本",createRelease,"primary"))];
+  if(kind==="queue"){
+    const fromUrl=Number(idsForRoute().get("item"));
+    if(activeItem===null&&fromUrl){
+      const x=r.items.find(y=>y.id===fromUrl&&isOpen(y));
+      if(x){activeItem=x.id;activeLane=x.lane||"pending";}
+    }
+    return [releaseHeader(r,kind),el("div",{class:"platform-grid queue-layout"},queue(r),itemInspector(r))];
+  }
+  if(kind==="evidence")return [releaseHeader(r,kind),evidence(r)];
+  return [releaseHeader(r,kind),workflow(r),el("div",{class:"platform-grid"},
+    queue(r,true),el("aside",{class:"platform-inspector",id:"release-gate","aria-label":"当前版本验收"},readiness(r),evidence(r,true)))];
 }
 function buildHistory() {
   const head=heading("发版记录");
@@ -298,17 +397,52 @@ function buildRules() {
   });
   return [heading("规则"),form];
 }
-function render() {
-  let p=location.pathname==="/releases"?"history":location.pathname==="/rules"?"rules":"desk";
-  if(!["desk","history","rules"].includes(p)||p==="rules"&&!desk) p="desk";
-  document.querySelector("#rules-link").hidden=!desk;
-  for(const a of nav.querySelectorAll("[data-page]")) {if(a.dataset.page===p)a.setAttribute("aria-current","page");else a.removeAttribute("aria-current");}
-  view.setAttribute("aria-busy",String(loading));
-  if(loading) return;
-  auth.replaceChildren(desk ? btn("退出",async()=>{
-    try{await api("/api/logout",{});desk=null;selected=null;dialog.close();toast();await refresh();}catch(e){toast(e.message,true);}
-  }) : btn("登录",login));
-  view.replaceChildren(...(p==="history"?buildHistory():p==="rules"?buildRules():buildDesk()));
+const pages=[
+  ["overview","/","版本总览","M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z"],
+  ["queue","/queue","变更评审","M8 6h13 M8 12h13 M8 18h13 M3 6h1 M3 12h1 M3 18h1"],
+  ["evidence","/evidence","测试证据","M6 3h9l4 4v14H6z M14 3v5h5 M9 13h7 M9 17h7"],
+  ["history","/releases","发版记录","M3 12a9 9 0 1 0 2-5 M3 4v5h5 M12 7v6l4 2"],
+  ["rules","/rules","审核规则","M5 6h14 M5 12h14 M5 18h14 M9 3v6 M15 9v6 M11 15v6"],
+];
+function tabIcon(path) {
+  const ns="http://www.w3.org/2000/svg";const icon=document.createElementNS(ns,"svg");
+  for(const [k,v] of Object.entries({viewBox:"0 0 24 24",width:"17",height:"17",fill:"none",stroke:"currentColor","stroke-width":"1.65","stroke-linecap":"round","stroke-linejoin":"round","aria-hidden":"true"}))icon.setAttribute(k,v);
+  const part=document.createElementNS(ns,"path");part.setAttribute("d",path);icon.append(part);return icon;
 }
-window.addEventListener("hashchange",()=>{toast();render();});
+function render() {
+  let p=pages.find(x=>x[1]===location.pathname)?.[0]||"overview";
+  if(p==="rules"&&!desk)p="overview";
+  const r=getRelease();
+  if(r)sessionStorage.setItem("desk-version",String(r.id));
+  document.title=(pages.find(x=>x[0]===p)?.[2]||"工作台")+" · OpenAgent";
+  view.setAttribute("aria-busy",String(loading));
+  if(loading)return;
+  nav.replaceChildren(...pages.filter(([key])=>desk||key==="overview"||key==="history").map(([key,path,label,icon])=>
+    el("a",{href:where(path,["queue","evidence","overview"].includes(key)?r:null),"aria-current":key===p?"page":null},
+      tabIcon(icon),el("span",{},label),r&&key==="queue"&&el("small",{class:"nav-count"},(r.items||[]).filter(x=>x.lane==="pending"&&isOpen(x)).length))));
+  document.querySelector("#breadcrumbs").replaceChildren(el("span",{},"OpenAgent"),el("span",{class:"crumb-split","aria-hidden":"true"},"/"),el("strong",{},pages.find(x=>x[0]===p)?.[2]||"版本总览"));
+  const batch=document.querySelector("#batch-switch");
+  batch.replaceChildren(...(r&&["overview","queue","evidence"].includes(p)?[
+    el("select",{"aria-label":"切换待发版本",onchange:e=>{
+      selected=Number(e.target.value);activeItem=null;activeEvidence=null;activeLane="pending";queueFilter="all";searchTerm="";
+      window.history.replaceState(null,"",where(location.pathname,getRelease()));render();document.querySelector('[aria-label="切换待发版本"]')?.focus();
+    }},[...(desk.releases||[])].reverse().map(x=>el("option",{value:x.id,selected:x.id===r.id},x.version))),
+  ]:[]));
+  document.querySelector("#workspace-footer").replaceChildren(desk?el("span",{class:"workspace-role"},"管理员工作区"):"");
+  auth.replaceChildren(desk?btn("退出",async()=>{
+    try{await api("/api/logout",{});desk=null;selected=null;activeItem=null;activeEvidence=null;sessionStorage.removeItem("desk-version");if(dialog.open)dialog.close();toast();await refresh();}catch(e){toast(e.message,true);}
+  }):btn("登录",login));
+  view.replaceChildren(...(p==="history"?buildHistory():p==="rules"?buildRules():buildDesk(p)));
+}
+const menu=document.querySelector("#menu");
+menu.addEventListener("click",()=>{
+ const open=!document.body.classList.contains("nav-open");
+ document.body.classList.toggle("nav-open",open);menu.setAttribute("aria-expanded",String(open));
+ if(open)nav.querySelector("a")?.focus();
+});
+document.addEventListener("keydown",e=>{
+ if(e.key==="Escape"&&!dialog.open&&document.body.classList.contains("nav-open")){
+  document.body.classList.remove("nav-open");menu.setAttribute("aria-expanded","false");menu.focus();
+ }
+});
 refresh();

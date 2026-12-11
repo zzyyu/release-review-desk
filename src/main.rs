@@ -411,6 +411,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/", get(page))
         .route("/releases", get(page))
         .route("/rules", get(page))
+        .route("/queue", get(page))
+        .route("/evidence", get(page))
         .route(
             "/styles.css",
             get(|| async {
