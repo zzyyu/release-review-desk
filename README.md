@@ -32,7 +32,7 @@ cargo run --locked
 4. 管理员批准前，服务检查本批是否存在当前修订的整批通过记录、关联链和未处理项，并向 GitHub 核实 PR head/base 和目标分支。编辑候选或规则会使旧验收失效；补交整批报告后需要重新审批。管理员可以再次核对批准；核对失败即暂停。首版不会定时重测，也不会合并、打标签或发布。
 5. 发行历史由管理员同步，来源是 GitHub Releases 的实际发布时间；草稿与批准不算发布。一个版本行分别显示前后端，缺失的一侧留空。
 
-模型接入看 [MCP 文档](docs/mcp.md)。MCP 可以读工作台、建版本、登记已有 GitHub PR / Issue、上传测试记录；它不能审批、改规则、读取网页会话、合并或发布，也不会在 GitHub 发帖。MCP bearer 不是 GitHub token。
+界面取舍见[设计说明](docs/design.md)。模型接入看 [MCP 文档](docs/mcp.md)。MCP 可以读工作台、建版本、登记已有 GitHub PR / Issue、上传测试记录；它不能审批、改规则、读取网页会话、合并或发布，也不会在 GitHub 发帖。MCP bearer 不是 GitHub token。
 
 ## 验证
 

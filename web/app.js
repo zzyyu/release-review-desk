@@ -8,6 +8,7 @@ let desk = null;
 let history = [];
 let pageError = "";
 let selected = null;
+let activeLane = "pending";
 let loading = true;
 let historyError = "";
 const lanes = {pending:"待处理", included:"已纳入", excluded:"不纳入"};
@@ -36,7 +37,7 @@ function link(label, url, cls) {
   const h = safeGitHub(url);
   return h ? el("a",{href:h,class:cls,target:"_blank",rel:"noopener noreferrer"},label) : el("span",{class:cls},label);
 }
-function heading(label) {return el("div",{class:"hero"},el("div",{},txt("OPENAGENT","eyebrow"),el("h1",{},label)));}
+function heading(label) {return el("div",{class:"page-title"},el("h1",{},label));}
 function date(value) {
   if (!value) return "—";
   let d = new Date(typeof value === "number" && value < 1e12 ? value*1000 : value);
@@ -113,20 +114,35 @@ function createRelease() {
 function ids(value) { return value.split(/[，,\s]+/).filter(Boolean).map(x=>{const n=Number(x); if(!Number.isSafeInteger(n)||n<=0) throw new Error("条目 ID 必须是正整数");return n;}); }
 function editItem(r, item=null) {
   const title = item ? "编辑条目" : "添加 PR 或 Issue";
+  const choices=(r.items || []).filter(x=>x.kind==="pr" && x.id!==item?.id && isOpen(x));
+  const picker=(field,label,values)=>el("fieldset",{class:"pr-picker"},el("legend",{},label),
+    choices.length ? el("div",{class:"pr-options"},choices.map(p=>el("label",{},el("input",{type:"checkbox",name:field,value:p.id,checked:values?.includes(p.id)}),el("span",{},el("strong",{},"PR #"+p.number),p.title))))
+      : txt("版本里还没有可关联的 PR。","meta"));
+  const targets=el("div",{},picker("deps","前置 PR",item?.depends_on),picker("resolved","修复此 Issue 的 PR",item?.resolved_by));
+  const hashes=el("div",{class:"fields"},
+    input("base_ref","实际 Base 分支",{value:item?.base_ref,placeholder:"后端 dev / 前端 main；叠加 PR 填实际基线",maxlength:120}),
+    el("div",{class:"field-pair"},input("head","Head SHA",{value:item?.head,maxlength:40}),input("base","Base SHA",{value:item?.base,maxlength:40})));
+  const chosenKind=(kind)=>{
+    const resolveField=targets.querySelectorAll("fieldset")[1];
+    if(resolveField) resolveField.hidden=kind!=="issue";
+    if(kind!=="issue") for(const checkbox of targets.querySelectorAll("[name=resolved]")) checkbox.checked=false;
+    hashes.hidden=kind==="issue";
+  };
   const common=[
     setSelect("lane","归属",lanes,item?.lane || "pending"),
     textarea("summary","评审意见／摘要",item?.summary,{maxlength:3000}),
-    el("div",{class:"field-pair"},input("deps","前置条目 ID",{placeholder:"例如 3, 5",value:(item?.depends_on || []).join(", ")}),input("resolved","修复 PR 条目 ID",{placeholder:"例如 9",value:(item?.resolved_by || []).join(", ")})),
-    input("base_ref","PR 实际基线分支",{value:item?.base_ref,placeholder:"默认后端 dev、前端 main；叠加 PR 可不同",maxlength:120}),
-    el("div",{class:"field-pair"},input("head","PR Head SHA",{value:item?.head,maxlength:40}),input("base","PR Base SHA",{value:item?.base,maxlength:40})),
+    el("details",{class:"advanced",open:(item?.depends_on || []).length>0 || (item?.resolved_by || []).length>0},el("summary",{},"关联 PR 与提交"),targets,hashes),
   ];
-  const fields=item ? [txt(item.title,"muted"),...common] : [input("url","GitHub 链接",{type:"url",required:true,placeholder:"https://github.com/…/pull/9"}),input("title","标题",{required:true,maxlength:240}),...common];
-  openForm(title,fields,"保存",get=>mutate({
+  const urlField=input("url","GitHub 链接",{type:"url",required:true,placeholder:"https://github.com/…/pull/9"});
+  urlField.querySelector("input").addEventListener("input",e=>chosenKind(e.target.value.includes("/issues/")?"issue":"pr"));
+  chosenKind(item?.kind || "pr");
+  const fields=item ? [txt(item.title,"muted"),...common] : [urlField,input("title","标题",{required:true,maxlength:240}),...common];
+  openForm(title,fields,"保存",(get,form)=>mutate({
     action:item?"change_item":"add_item",release_id:r.id,...(item ? {item_id:item.id} : {url:get("url").trim(),title:get("title").trim()}),
-    lane:get("lane"),summary:get("summary"),depends_on:ids(get("deps")),resolved_by:ids(get("resolved")),
+    lane:get("lane"),summary:get("summary"),depends_on:ids(new FormData(form).getAll("deps").join(",")),resolved_by:ids(new FormData(form).getAll("resolved").join(",")),
     base_ref:get("base_ref").trim(),
     ...(get("head").trim() ? {head:get("head").trim()} : {}),...(get("base").trim()?{base:get("base").trim()}:{}),
-  },"已保存条目"));
+  },"已保存条目",()=>{activeLane=get("lane");}));
 }
 function fileBase64(file) {
   return new Promise((resolve,reject)=>{
@@ -141,7 +157,7 @@ function upload(r) {
     input("label","标题",{required:true,maxlength:160,placeholder:"例如：会话恢复联调"}),
     el("div",{class:"field-pair"},setSelect("status","结果",results,"untested"),setSelect("scope","范围",{item:"单项",batch:"整批"},"item")),
     textarea("summary","改前、改后和验证结果","",{maxlength:10000,required:true}),
-    input("item_id","关联条目 ID（仅单项测试）",{type:"number",min:1,step:1}),
+    setSelect("item_id","关联条目（仅单项测试）",{"":"不关联",...Object.fromEntries((r.items||[]).filter(isOpen).map(x=>[x.id,refName(x)+"："+x.title]))},""),
     el("div",{class:"field-pair"},input("engine_sha","后端 dev SHA",{maxlength:40}),input("chat_sha","前端 main SHA",{maxlength:40})),
     input("files","证据（最多 8 个，单个 ≤ 5 MiB）",{type:"file",multiple:true,accept:".png,.jpg,.jpeg,.md,.txt,.log"}),
   ],"上传",async(get,form)=>{
@@ -163,22 +179,62 @@ async function verifyRelease(r) {
   catch(e){await refresh();toast(e.message,true);}
 }
 function empty(t){return el("div",{class:"placeholder"},t);}
-function itemCard(r,item) {
-  const isPr=item.kind==="pr";
-  const dep=(item.depends_on || []).join(" → "), resolved=(item.resolved_by || []).join(", ");
-  return el("article",{class:"card"},el("div",{class:"bar"},
-    link((isPr?"PR":"Issue")+" #"+item.number,item.url,"ref"),btn("编辑",()=>editItem(r,item),"mini",{"aria-label":"编辑 "+(isPr?"PR":"Issue")+" #"+item.number})),
-    el("h3",{},item.title),item.summary&&txt(item.summary,"meta"),
-    dep&&txt("前置 ID："+dep,"meta"),resolved&&txt("修复 PR ID："+resolved,"meta"),
-    el("small",{class:"meta"}, "条目 ID "+item.id,item.head ? " · Head "+item.head.slice(0,9) : "",item.base ? " · Base "+item.base.slice(0,9) : "", item.base_ref ? " · "+item.base_ref : ""));
+function isOpen(x) {
+  return !["closed","merged"].includes(x.pr_state) && !["closed","merged"].includes(x.state);
 }
-function lane(r,name,label) {
-  const items=(r.items || []).filter(x=>x.lane===name && x.pr_state!=="closed" && x.pr_state!=="merged" && x.state!=="closed" && x.state!=="merged");
-  return el("section",{class:"lane"},el("div",{class:"bar"},el("h2",{},label),badge(items.length)),
-    [["engine","后端 · dev"],["chat","前端 · main"]].map(([repo,label])=>{
-      const part=items.filter(x=>x.repo===repo);
-      return el("div",{class:"repo-group"},txt(label,"repo-label"),part.length ? part.map(x=>itemCard(r,x)) : empty("—"));
+const refName=x=>(x.kind==="pr"?"PR":"Issue")+" #"+x.number;
+function prRefs(r,ids) {
+  return ids.map(id=>r.items.find(x=>x.id===id)).filter(Boolean).map(x=>link(refName(x),x.url,"related-ref"));
+}
+function itemCard(r,item) {
+  const ref=refName(item);
+  const deps=prRefs(r,item.depends_on || []), fixes=prRefs(r,item.resolved_by || []);
+  return el("article",{class:"queue-row"},
+    el("div",{class:"row-ref"},link(ref,item.url,"ref")),
+    el("div",{class:"row-story"},el("h3",{},item.title),item.summary&&txt(item.summary,"row-note"),
+      deps.length>0&&el("p",{class:"row-links"},"前置",deps),
+      fixes.length>0&&el("p",{class:"row-links"},"修复",fixes),
+      item.head&&el("details",{class:"row-commits"},el("summary",{},"提交"),el("code",{title:item.head},item.head.slice(0,9)),item.base&&el("code",{title:item.base},item.base.slice(0,9)),item.base_ref)),
+    btn("编辑",()=>editItem(r,item),"mini",{"aria-label":"编辑 "+ref}));
+}
+function queue(r) {
+  const rows=(r.items || []).filter(isOpen);
+  const tabs=el("nav",{class:"queue-tabs","aria-label":"归属筛选"},Object.entries(lanes).map(([k,v])=>
+    el("button",{type:"button","aria-pressed":String(activeLane===k),"data-lane":k,onclick:()=>{
+      activeLane=k;render();document.querySelector('[data-lane="'+k+'"]')?.focus();
+    }},v,el("span",{},rows.filter(x=>x.lane===k).length))));
+  return el("section",{class:"queue","aria-labelledby":"queue-heading"},
+    el("div",{class:"section-head"},el("h2",{id:"queue-heading"},"变更清单"),btn("添加 PR 或 Issue",()=>editItem(r),"primary")),
+    tabs,
+    [["engine","后端","dev"],["chat","前端","main"]].map(([repo,label,branch])=>{
+      const part=rows.filter(x=>x.lane===activeLane && x.repo===repo);
+      return el("section",{class:"repo-group"},el("header",{class:"repo-head"},el("h3",{},label),el("code",{},branch)),
+        part.length ? part.map(x=>itemCard(r,x)) : empty(activeLane==="pending"?"没有待处理项":"没有"+lanes[activeLane]+"项"));
     }));
+}
+function readiness(r) {
+  const items=(r.items||[]).filter(isOpen);
+  const picked=items.filter(x=>x.lane==="included");
+  const pending=items.filter(x=>x.lane==="pending").length;
+  const missing=picked.filter(x=>x.kind==="issue"&&(!(x.resolved_by || []).length||!x.resolved_by.every(id=>picked.some(p=>p.id===id&&p.kind==="pr")))).length;
+  const batch=[...(r.records||[])].reverse().find(t=>t.scope==="batch"&&t.revision===r.revision);
+  const approved=r.status==="approved";
+  const havePr=picked.some(x=>x.kind==="pr");
+  const includedIssues=picked.filter(x=>x.kind==="issue").length;
+  const missingDeps=picked.filter(x=>(x.depends_on||[]).some(id=>!picked.some(p=>p.id===id&&p.kind==="pr"))).length;
+  const missingSha=picked.filter(x=>x.kind==="pr"&&(!x.head||!x.base)).length;
+  const stateLines=[
+    [pending?"待处理项 "+pending+" 条":havePr?"变更范围已列齐":"尚未纳入 PR",pending>0||!havePr],
+    [missing?missing+" 个 Issue 缺修复 PR":includedIssues?"Issue 已关联修复 PR":"本批无纳入的 Issue",missing>0],
+    [batch?.status==="pass"?"整批记录已提交":batch?"整批测试"+(results[batch.status]||"未测"):"缺当前整批通过记录",batch?.status!=="pass"],
+  ];
+  if(missingDeps)stateLines.push([missingDeps+" 项缺前置 PR",true]);
+  if(missingSha)stateLines.push([missingSha+" 条 PR 缺提交记录",true]);
+  const blocked=stateLines.some(([,wait])=>wait);
+  return el("section",{class:"readiness","aria-label":"发版检查"},
+    el("div",{class:"section-head"},el("h2",{},"发版检查"),badge(approved?"已批准":blocked?"未就绪":"待核对",approved?"pass":blocked?"partial":"")),
+    el("ul",{class:"checks"},stateLines.map(([label,wait])=>el("li",{},el("span",{class:"check-dot", "data-wait":String(wait),"aria-hidden":"true"}),label))),
+    approved ? btn("核对批准状态",()=>verifyRelease(r)) : btn("批准当前批次",()=>approve(r),blocked?"":"primary",{disabled:blocked}));
 }
 function attachment(a) {
   const url="/api/evidence/"+encodeURIComponent(a.id);
@@ -186,31 +242,31 @@ function attachment(a) {
   return el("a",{class:"attachment",href:url,download:a.name},a.name);
 }
 function evidence(r) {
-  return el("section",{class:"box section"},el("div",{class:"bar"},el("h2",{},"测试证据"),btn("上传记录",()=>upload(r))),
-    (r.records || []).length ? r.records.map(t=>el("details",{class:"evidence",open:true},
+  return el("section",{class:"evidence-pane"},el("div",{class:"section-head"},el("h2",{},"测试证据"),btn("上传测试记录",()=>upload(r))),
+    (r.records || []).length ? [...r.records].reverse().map(t=>el("details",{class:"evidence",open:true},
       el("summary",{},t.label," ",badge(results[t.status] || "未测",t.status)," ",t.revision!==r.revision && badge("已过期","partial")),
-      el("div",{class:"evidence-body"},txt((t.scope==="batch"?"整批":"单项")+(t.item_id ? " · 条目 ID "+t.item_id : "")+" · "+date(t.created_at),"meta"),t.summary&&txt(t.summary),
+      el("div",{class:"evidence-body"},txt([t.scope==="batch"?"整批":"单项",r.items.find(x=>x.id===t.item_id)?.title,date(t.created_at)].filter(Boolean).join(" / "),"meta"),t.summary&&txt(t.summary),
         t.attachments?.length ? el("div",{class:"attachment-grid"},t.attachments.map(attachment)) : null))) : empty("未上传测试证据"));
 }
 function buildDesk() {
-  const head=heading("评审工作台");
-  if (!desk) return [head,el("section",{class:"box empty-state"},el("h2",{},"管理员工作区"),
-    txt(pageError || "登录后查看待发批次、测试证据和规则。","muted"),btn("管理员登录",login,"primary"),
-    el("a",{href:"/releases"},"查看公开发版记录"))];
-  head.append(btn("新建版本",createRelease,"primary"));
+  if (!desk) return [el("section",{class:"signin"},
+    el("h1",{},"评审工作台"),el("h2",{},"管理员工作区"),
+    txt(pageError || "登录后管理待发版本和验收证据。","muted"),
+    el("div",{class:"bar"},btn("管理员登录",login,"primary"),el("a",{href:"/releases"},"查看发版记录")))];
   const all=desk.releases || [];
-  const r = all.find(x=>String(x.id)===String(selected)) || all[0];
+  const r = all.find(x=>String(x.id)===String(selected)) || all.at(-1);
   if(r) selected=r.id;
-  const strip = el("aside",{class:"box sidebar","aria-label":"版本列表"},el("h2",{},"版本"),
-    all.length ? all.map(x=>el("button",{class:"release-choice",type:"button","aria-pressed":String(r?.id===x.id),onclick:()=>{selected=x.id;render();}},
-    el("span",{class:"release-id"},x.version),badge(releases[x.status] || x.status || "待发版"))) : empty("暂无版本"));
+  const strip = el("aside",{class:"sidebar","aria-label":"版本列表"},
+    el("div",{class:"section-head"},el("h2",{},"待发版本"),btn("新建版本",createRelease,"mini")),
+    all.length ? [...all].reverse().map(x=>el("button",{class:"release-choice",type:"button","aria-pressed":String(r?.id===x.id),onclick:()=>{selected=x.id;activeLane="pending";render();document.querySelector(".release-choice[aria-pressed=true]")?.focus();}},
+    el("span",{class:"release-id"},x.version),el("span",{class:"release-mini"},x.status==="draft"?((x.items||[]).filter(y=>y.lane==="pending"&&isOpen(y)).length+" 待处理"):releases[x.status] || x.status))) : empty("暂无版本"));
   const area=r ? el("div",{class:"stage"},
-    el("section",{class:"banner"},el("div",{class:"bar"},txt("当前批次","eyebrow"),badge(releases[r.status] || r.status || "待发版")),
-      el("h2",{},r.version),r.summary&&txt(r.summary),txt("批次修订 "+r.revision+(r.approved_at ? " · 批准于 "+date(r.approved_at):""),"meta")),
-    el("div",{class:"box release-actions"},btn("添加 PR 或 Issue",()=>editItem(r),"primary"),btn("上传测试记录",()=>upload(r)),r.status==="approved" ? btn("核对批准状态",()=>verifyRelease(r)) : btn("批准当前批次",()=>approve(r))),
-    el("div",{class:"groups"},Object.entries(lanes).map(([k,v])=>lane(r,k,v))),evidence(r))
-    : el("section",{class:"box empty-state"},el("h2",{},"还没有待发版本"),txt("先新建版本，再添加需要评审的 PR 和 Issue。","muted"),btn("新建版本",createRelease,"primary"));
-  return [head,el("div",{class:"board"},strip,area)];
+    el("header",{class:"version-head"},el("div",{class:"version-title"},el("h1",{},r.version),badge(releases[r.status] || "待发版",r.status==="approved"?"pass":"")),
+      r.summary&&txt(r.summary,"version-summary"),
+      el("p",{class:"version-meta"},el("span",{},"修订 "+r.revision),r.approved_at&&el("span",{},"批准于 "+date(r.approved_at)))),
+    el("div",{class:"workgrid"},queue(r),el("aside",{class:"inspector","aria-label":"当前版本验收"},readiness(r),evidence(r))))
+    : el("section",{class:"empty-state"},el("h1",{},"没有待发版本"),txt("创建版本后，可添加待审的 PR 或 Issue。","muted"),btn("新建版本",createRelease,"primary"));
+  return [el("div",{class:"board"},strip,area)];
 }
 function buildHistory() {
   const head=heading("发版记录");
